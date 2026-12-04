@@ -53,6 +53,19 @@ FAKE_GH="gh""o_$(rnd 36)"
 FAKE_XOX="xo""xb-$(rnd 12)-$(rnd 12)-$(rnd 24)"
 FAKE_BS="$(rnd 24)"                    # a prefix-less token returned under a "token" key
 
+# ⛔ THE ONLY PERMITTED WAY TO ASK FOR A REPO'S HOOKS DIR. `rev-parse --git-path hooks`
+# HONOURS core.hooksPath, so under the real HOME it returns the MACHINE'S SHARED hooks folder
+# and a write lands there — which broke every commit on a shared box on 2026-12-04. Every
+# caller goes through this; Pz below is the regression case that holds it.
+# It is a FUNCTION so the regression case tests the real lookup, not a re-implementation of it:
+# a test that re-implements what it checks can pass while the code is broken.
+safe_hooks_dir() {
+  _shd_r="$1"; _shd_d="$(env -i PATH="$PATH" HOME="$W/home" \
+      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+      git -C "$_shd_r" rev-parse --git-path hooks)"
+  case "$_shd_d" in /*) printf '%s\n' "$_shd_d" ;; *) printf '%s\n' "$_shd_r/$_shd_d" ;; esac
+}
+
 # run the guard as a hook: stdin = event JSON; only synthetic env reaches it.
 hook() {
   env -i PATH="$PATH" HOME="$W/home" \
@@ -320,7 +333,35 @@ pc >/dev/null 2>&1
 git -C "$R" rm -q --cached real.md; rm -f "$R/real.md"
 
 # install into the repo, chaining a foreign hook
-HD="$(git -C "$R" rev-parse --git-path hooks)"; case "$HD" in /*) ;; *) HD="$R/$HD" ;; esac
+# ⛔ RESOLVE UNDER THE TEMP HOME, NEVER THE REAL ONE. `rev-parse --git-path hooks` HONOURS
+# core.hooksPath, so on any machine whose ~/.gitconfig sets it globally this returned the
+# shared global hooks folder and the next line wrote a foreign stub INTO IT — breaking every
+# commit by every process on that machine until someone restored it, and failing P4 here,
+# because the install (correctly) went to the repo instead. Measured 2026-12-04 on a shared
+# box: four other sessions could not commit. hook() and the git commit below were already
+# isolated with env -i HOME="$W/home"; this one call was not.
+HD="$(safe_hooks_dir "$R")"
+# ── Pz REGRESSION (2026-12-04) ── a GLOBAL core.hooksPath must not capture the lookup.
+# Asserted on the SENTINEL'S BYTES as well as the path, because the damage is a WRITE, not a
+# name: a path assertion alone passes if the resolution is right for the wrong reason.
+PZG="$W/fakeglobal"; mkdir -p "$PZG/hooks"
+printf '[core]\n\thooksPath = %s/hooks\n' "$PZG" > "$PZG/.gitconfig"
+printf '#!/bin/sh\n# PZ-SENTINEL\nexit 0\n' > "$PZG/hooks/pre-commit"; chmod +x "$PZG/hooks/pre-commit"
+PZ_BEFORE="$(cksum < "$PZG/hooks/pre-commit")"
+# A HOSTILE ambient HOME: this is what the real machine looked like.
+PZD="$(HOME="$PZG" safe_hooks_dir "$R")"
+case "$PZD" in "$R"/*) ok "Pz a global core.hooksPath does not capture the hooks lookup" ;;
+  *) bad "Pz the lookup escaped the repo" "$PZD" ;; esac
+# and a write THROUGH the resolved dir must not reach the sentinel
+printf 'probe\n' > "$PZD/pz.probe" 2>/dev/null || true
+[ "$(cksum < "$PZG/hooks/pre-commit")" = "$PZ_BEFORE" ] \
+  && ok "Pz the sentinel global hook is byte-identical after a write through the resolved dir" \
+  || bad "Pz the sentinel global hook was MODIFIED" "a write through the resolved dir escaped"
+rm -f "$PZD/pz.probe"
+# The invariant for the live caller, asserted rather than assumed.
+case "$HD" in "$W"/*|"$R"/*) ok "P3z the hooks dir resolved inside the temp tree" ;;
+  *) bad "P3z resolved a hooks dir OUTSIDE the temp tree" "$HD — refusing to write there"; HD="$R/.git/hooks" ;;
+esac
 mkdir -p "$HD"; printf '#!/bin/sh\necho foreign-ran >> "%s/foreign.log"\n' "$W" > "$HD/pre-commit"; chmod +x "$HD/pre-commit"
 hook --install-precommit "$R" >/dev/null 2>&1
 hook --install-precommit "$R" >/dev/null 2>&1
