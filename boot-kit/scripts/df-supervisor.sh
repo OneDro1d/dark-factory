@@ -231,6 +231,54 @@ esac
 
 [ -s "$STATE" ] || echo CONTINUE > "$STATE"
 
+# ── the mechanical frontier + the no-progress guard ──────────────────────────
+# Only when the mission keeps its tickets LOCALLY (TICKETS.md or tickets/, or $DF_TICKETS).
+# A hosted tracker has no file to read here, and then nothing below runs: behaviour is exactly
+# what it was before this block existed.
+#
+# WHY THE GUARD. The two-strikes rule above counts only NON-ZERO exits. An iteration that
+# exits 0, writes CONTINUE and changes no ticket resets that count, so a mission whose frontier
+# is empty — a blocking cycle, a dangling blocker, a ticket nobody can start — could spend all
+# of --max-iter learning the same nothing. The prompt requires every iteration to update its
+# ticket (§4.1) and MAP.md (§4.2), so an iteration that moved neither is a measured "no
+# progress", not a guess. DF_NO_PROGRESS_LIMIT consecutive such iterations stop the loop (default 2;
+# 0 disables). RE-CHECK CONDITION: once per iteration, after the child exits.
+TICKETS_SRC="${DF_TICKETS:-}"
+if [ -z "$TICKETS_SRC" ]; then
+  if   [ -f "$MISSION_DIR/TICKETS.md" ]; then TICKETS_SRC="$MISSION_DIR/TICKETS.md"
+  elif [ -d "$MISSION_DIR/tickets" ];    then TICKETS_SRC="$MISSION_DIR/tickets"
+  fi
+fi
+NO_PROGRESS_LIMIT="${DF_NO_PROGRESS_LIMIT:-2}"
+case "$NO_PROGRESS_LIMIT" in
+  ''|*[!0-9]*) echo "df-supervisor: DF_NO_PROGRESS_LIMIT must be a whole number (0 = off), got '$NO_PROGRESS_LIMIT'" >&2; exit 64 ;;
+esac
+FRONTIER_PY="$SCRIPTS/df-frontier.py"
+# Bounded: a defect in the graph code must never take the host down with the mission.
+# 1 GiB address space + 60 s; a breach exits non-zero and lands in the WARN branch below.
+frontier_py() {
+  ( ulimit -v "${DF_FRONTIER_MEM_KB:-1048576}" 2>/dev/null
+    if command -v timeout >/dev/null 2>&1; then exec timeout "${DF_FRONTIER_TIMEOUT:-60}" python3 "$FRONTIER_PY" "$@"
+    else exec python3 "$FRONTIER_PY" "$@"; fi )
+}
+# Progress = the tickets source OR MAP.md changed. MAP.md too, because an iteration can make
+# real progress without touching the tickets file (a read-only mirror of a hosted tracker,
+# a mission whose §0 confines writes) — and §4 requires every iteration to update MAP.md.
+# NOT the handoffs: every iteration writes one, so they would make every iteration "progress".
+# Empty output = cannot judge (the guard then skips this iteration).
+progress_fp() {
+  local t
+  t="$(frontier_py --tickets "$TICKETS_SRC" --format fingerprint 2>/dev/null)"
+  [ -n "$t" ] || return 0
+  { printf '%s\n' "$t"; cat "$MISSION_DIR/MAP.md" 2>/dev/null; } \
+    | if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1
+}
+if [ -n "$TICKETS_SRC" ] && [ -f "$FRONTIER_PY" ]; then
+  log "frontier: computed from $TICKETS_SRC each iteration (no-progress limit $NO_PROGRESS_LIMIT)"
+else
+  TICKETS_SRC=""
+fi
+
 # ── the loop ─────────────────────────────────────────────────────────────────
 i=0
 while : ; do
@@ -260,7 +308,23 @@ while : ; do
     log "drained $(printf '%s' "$notes" | wc -l) lines of operator input into iteration $n"
   fi
 
-  prompt="$(NOTES="$notes" MISSION_DIR="$MISSION_DIR" PROFILE="$PROFILE" \
+  frontier=""
+  fp_before=""
+  if [ -n "$TICKETS_SRC" ]; then
+    frontier="$(frontier_py --tickets "$TICKETS_SRC" --format text 2>>"$LOG")"
+    frc=$?
+    case "$frc" in
+      0) ;;
+      3) log "frontier: DEADLOCK in the ticket graph — named in iteration $n's prompt:"
+         printf '%s\n' "$frontier" | grep '^DEADLOCK' | while IFS= read -r l; do log "  $l"; done ;;
+      *) # Unparseable is not a deadlock and not a pass: say so, and run as before this block.
+         log "WARN  frontier: df-frontier rc=$frc on $TICKETS_SRC — iteration $n derives it itself"
+         frontier="" ;;
+    esac
+    [ -n "$frontier" ] && fp_before="$(progress_fp)"
+  fi
+
+  prompt="$(NOTES="$notes" FRONTIER="$frontier" MISSION_DIR="$MISSION_DIR" PROFILE="$PROFILE" \
             python3 "$SCRIPTS/df-render-prompt.py")"
 
   set -- -p "$prompt"
@@ -310,6 +374,27 @@ while : ; do
     fi
   else
     fails=0
+  fi
+
+  # No-progress guard — see the block above the loop. Only a clean CONTINUE is judged: a
+  # terminal state is the iteration's own verdict, and a crash is the two-strikes rule's job.
+  # ⚠️ NEVER IN WATCH MODE: a standing watch that finds nothing is doing its job, not stalling.
+  if [ -n "$fp_before" ] && [ "$rc" = "0" ] && [ "$NO_PROGRESS_LIMIT" -gt 0 ] && [ "$INTERVAL" -eq 0 ] \
+     && [ "$(cat "$STATE" 2>/dev/null)" = "CONTINUE" ]; then
+    fp_after="$(progress_fp)"
+    if [ -n "$fp_after" ] && [ "$fp_after" = "$fp_before" ]; then
+      stalls=$((${stalls:-0} + 1))
+      log "iteration $n exited 0 but changed neither the tickets nor MAP.md ($stalls/$NO_PROGRESS_LIMIT without progress)"
+      if [ "$stalls" -ge "$NO_PROGRESS_LIMIT" ]; then
+        log "no ticket and no MAP.md change in $stalls consecutive iterations — stopping rather than spinning."
+        echo BLOCKED > "$STATE"
+        break
+      fi
+    else
+      stalls=0
+    fi
+  else
+    stalls=0   # an iteration the guard did not judge breaks the run: limit counts CONSECUTIVE stalls
   fi
 
   if [ "$INTERVAL" -gt 0 ]; then
