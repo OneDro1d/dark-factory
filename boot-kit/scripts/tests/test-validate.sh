@@ -325,9 +325,22 @@ ls "$KIT10G"/VALIDATE-REPORT-*.md >/dev/null 2>&1 && ok "10g: the report is stil
 
 echo "=== 10h: a report git refuses to COMMIT is exit 3 too (it used to be FATAL + exit 0) ==="
 KIT10H="$(_fresh_kit kit10h)"
-HOOKS10H="$(git -C "$KIT10H" rev-parse --git-path hooks)"
-case "$HOOKS10H" in /*) : ;; *) HOOKS10H="$KIT10H/$HOOKS10H" ;; esac
+# ⛔ PIN THE KIT'S OWN HOOKS DIR, LOCALLY. `rev-parse --git-path hooks` HONOURS
+# core.hooksPath, so on a machine whose ~/.gitconfig sets it globally this returned the
+# SHARED global hooks folder and the write below put a refusing stub there — every commit by
+# every process on the machine then failed until someone restored it. Measured 2026-12-04.
+# ⚠️ Isolating only the lookup is NOT enough here: validate.sh runs under the real
+# environment, so its own `git commit` would still follow the global hooksPath and never run
+# our stub — 10h would pass for the wrong reason. Setting it LOCALLY (local beats global) both
+# aims the kit's commit at our stub and leaves the global folder alone.
+HOOKS10H="$KIT10H/.git/hooks"
+git -C "$KIT10H" config core.hooksPath "$HOOKS10H"
 mkdir -p "$HOOKS10H"
+# Asserted, not assumed — otherwise the bug above is invisible wherever no global
+# core.hooksPath is set, which is every CI runner.
+case "$HOOKS10H" in "$KIT10H"/*) ok "10h0 the hooks dir is inside the throwaway kit" ;;
+  *) bad "10h0 hooks dir OUTSIDE the kit" "$HOOKS10H" ;;
+esac
 printf '#!/bin/sh\necho "probe pre-commit: refused"\nexit 1\n' > "$HOOKS10H/pre-commit"
 chmod +x "$HOOKS10H/pre-commit"
 HEAD10H="$(git -C "$KIT10H" rev-parse HEAD)"

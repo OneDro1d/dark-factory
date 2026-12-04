@@ -320,7 +320,20 @@ pc >/dev/null 2>&1
 git -C "$R" rm -q --cached real.md; rm -f "$R/real.md"
 
 # install into the repo, chaining a foreign hook
-HD="$(git -C "$R" rev-parse --git-path hooks)"; case "$HD" in /*) ;; *) HD="$R/$HD" ;; esac
+# ⛔ RESOLVE UNDER THE TEMP HOME, NEVER THE REAL ONE. `rev-parse --git-path hooks` HONOURS
+# core.hooksPath, so on any machine whose ~/.gitconfig sets it globally this returned the
+# shared global hooks folder and the next line wrote a foreign stub INTO IT — breaking every
+# commit by every process on that machine until someone restored it, and failing P4 here,
+# because the install (correctly) went to the repo instead. Measured 2026-12-04 on a shared
+# box: four other sessions could not commit. hook() and the git commit below were already
+# isolated with env -i HOME="$W/home"; this one call was not.
+HD="$(env -i PATH="$PATH" HOME="$W/home" GIT_CONFIG_NOSYSTEM=1 \
+      git -C "$R" rev-parse --git-path hooks)"; case "$HD" in /*) ;; *) HD="$R/$HD" ;; esac
+# The invariant, asserted rather than assumed: whatever we resolved MUST be inside the temp
+# tree. Without this the bug above is invisible on a machine that sets no global hooksPath.
+case "$HD" in "$W"/*|"$R"/*) ok "P3z the hooks dir resolved inside the temp tree" ;;
+  *) bad "P3z resolved a hooks dir OUTSIDE the temp tree" "$HD — refusing to write there"; HD="$R/.git/hooks" ;;
+esac
 mkdir -p "$HD"; printf '#!/bin/sh\necho foreign-ran >> "%s/foreign.log"\n' "$W" > "$HD/pre-commit"; chmod +x "$HD/pre-commit"
 hook --install-precommit "$R" >/dev/null 2>&1
 hook --install-precommit "$R" >/dev/null 2>&1
