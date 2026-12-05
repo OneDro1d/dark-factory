@@ -21,6 +21,9 @@ import sys
 MISSION_DIR = os.environ.get("MISSION_DIR") or sys.exit("df-render-prompt: MISSION_DIR unset")
 PROFILE = os.environ.get("PROFILE", "default")
 NOTES = (os.environ.get("NOTES") or "").strip()
+# Computed by df-frontier.py in the supervisor, when the mission keeps a local tickets file.
+# Empty for hosted trackers: the iteration then derives the frontier itself, exactly as before.
+FRONTIER = (os.environ.get("FRONTIER") or "").strip()
 
 # The prompt below names `engram_search`. Engram is the memory store the kit documents at
 # starter-kit/instance/AUTHENTICATION.md#engram — the pointer lives here, in a comment, and
@@ -145,7 +148,7 @@ race, not an absence: wait, list the tools again, and retry before concluding th
 missing. Only mark BLOCKED once a real call has failed AFTER the retry. (Measured 2026-09-08:
 one headless iteration in four started before the account-level connector had connected,
 reported its tools as absent, and called nothing in a single turn.)
-{notes_block}"""
+{frontier_block}{notes_block}"""
 
 STOPS_FALLBACK = """- Any git-history rewrite or force-push on a public repo.
 - Changing repo visibility.
@@ -172,8 +175,23 @@ def main():
             "MAP.md where they conflict.\n\n<operator-note>\n" + NOTES + "\n</operator-note>\n"
         )
 
+    frontier_block = ""
+    if FRONTIER:
+        frontier_block = (
+            "\n## Computed frontier — by df-frontier.py, from the tickets file, this iteration\n"
+            "Unfinished work comes first: the newest handoff's next action, then any ticket on\n"
+            "the 'in progress' line (resume it, or release its claim if it is abandoned).\n"
+            "Only then take a NEW ticket — the FIRST frontier ticket, unless MISSION.md or an\n"
+            "operator note says otherwise: the order is the longest remaining critical path,\n"
+            "so it is what shortens the mission. A DEADLOCK line means some tickets can never start as the map stands:\n"
+            "fixing the blocking edges is then this iteration's one thing, and if the fix is\n"
+            "not yours to decide, mark BLOCKED naming the cycle.\n\n"
+            "<frontier>\n" + FRONTIER + "\n</frontier>\n"
+        )
+
     sys.stdout.write(TEMPLATE.format(
-        profile=PROFILE, mission_dir=MISSION_DIR, stops=stops, notes_block=notes_block))
+        profile=PROFILE, mission_dir=MISSION_DIR, stops=stops,
+        frontier_block=frontier_block, notes_block=notes_block))
 
 
 if __name__ == "__main__":
