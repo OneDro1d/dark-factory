@@ -501,6 +501,24 @@ contains "X1 and names the real hazard" "413" "$OUT"
 absent   "X1 and no longer claims silent truncation" "truncates a" "$OUT"
 contains "X1 and names the biggest items" "Biggest items:" "$OUT"
 
+# ⛔ X1b THE DOCTRINE IS A SECOND HOME FOR THIS FACT, AND THE CORRECTION MISSED IT ONCE.
+# PR #239 (merged 2026-11-28) fixed the tool and the X1 assertions above and left
+# skills/vinculum-loop/SKILL.md still telling every reader the route truncates silently. Every
+# assertion in X1 reads the TOOL'S OWN OUTPUT, so not one of them could see it -- and that skill
+# is public, and is also served from onedroid.ai/.well-known/skills, where the audience cannot
+# tell. The `absent` below is a canary on one phrasing; the `contains` is the load-bearing half,
+# because a doctrine that names 413 cannot also be describing a truncation.
+REPO="$(cd "$PLUGIN/../.." && pwd)"
+DOC="$REPO/skills/vinculum-loop/SKILL.md"
+if [ -f "$DOC" ]; then
+  ok "X1b CONTROL: the doctrine file is where this assertion looks for it"
+  DOCTXT="$(cat "$DOC")"
+  absent   "X1b the doctrine no longer claims the render route truncates" "TRUNCATED by the render route" "$DOCTXT"
+  contains "X1b and the doctrine names the real hazard" "413" "$DOCTXT"
+else
+  bad "X1b CONTROL" "$DOC is missing -- this assertion would pass vacuously"
+fi
+
 # ⛔ X2 IS THE REGRESSION TEST FOR THE DEFECT ITSELF. The route limits the RENDERED page; the
 # tool can only measure the STORED one. The old cap of 25000 left just 600 bytes of headroom
 # against a wrapper measured as large as +700, so a page of 24,901-25,000 bytes PASSED the guard

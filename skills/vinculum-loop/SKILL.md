@@ -76,8 +76,13 @@ decision or a merge without stopping every other front.
     nothing that leads to one, and no customer, client or patient data. Full repo URLs and
     pathnames are the POINT — they are what stops the operator asking "what repo, what app" — but
     internal hostnames and endpoints stay off it.
-  - ⚠️ **A page over 25 KB is TRUNCATED by the render route, silently**, so `publish` refuses
-    instead and names the biggest items. Close what is done; do not shorten the context.
+  - ⛔ **Over the cap the route answers HTTP 413 and serves NOTHING — it does not truncate.**
+    Going over therefore costs the operator's pinned LINK, not the tail of the queue, and the
+    version that worked a minute ago stops working too. The limit is **25,600 on the RENDERED
+    page** while the tool can only measure the STORED one, so `publish` derives its cap from the
+    route's own number (25,600 − 800 of server wrapper = 24,800), refuses rather than publish a
+    page that would render over it, and names the biggest items. Close what is done; do not
+    shorten the context.
   - Per machine, in the Tier-3 record's `settings.env` (never in Tier 1, which is public and these
     carry estate ids): `DF_ENGRAM_PAGES_NS`, `DF_ENGRAM_PAGES_URL`, and optionally `DF_AGENT_ID`
     and `DF_OPERATOR_CHANNEL`. With them unset, `publish --check` passes and nothing is gated.
