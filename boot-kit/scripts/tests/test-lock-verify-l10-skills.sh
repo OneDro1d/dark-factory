@@ -101,8 +101,8 @@ syncedbucket() {
 }
 
 # kitdir <case> <name> <stamp> — another team's installer copies a real directory in and
-# stamps it with its own provenance file, the way providentiaww/gamedev-web-skills does
-# (`.from-gamedev-web-skills`, holding the version it installed).
+# stamps it with its own provenance file, the way a second kit on this estate does
+# (`.from-example-kit`, holding the version it installed).
 kitdir() {
   mkdir -p "$WORK/$1/live/skills/$2"
   printf 'x\n' > "$WORK/$1/live/skills/$2/SKILL.md"
@@ -259,12 +259,12 @@ echo "=== L10-F: another kit's installer owns it, and says so on disk ==="
 # F1 — a real directory carrying another kit's stamp. The stamp IS the provenance the OPAQUE
 # branch says is missing, so the layer must name it and stay quiet, not report DRIFT.
 mk f1 "$NONE"
-kitdir f1 web-ui-craft .from-gamedev-web-skills
+kitdir f1 web-ui-craft .from-example-kit
 O="$(run f1)"
 contains "F1 stamped dir clears the block"               "PASS"                   "$O"
 absent   "F1 stamped dir is not DRIFT"                   "DRIFT"                  "$O"
 contains "F1 the skip is disclosed, not silent"          "stamped by another kit" "$O"
-contains "F1 the stamp itself is named"                  ".from-gamedev-web-skills" "$O"
+contains "F1 the stamp itself is named"                  ".from-example-kit" "$O"
 
 # F2 — THE CONTROL. Same directory, no stamp: unprovenanced hand-copied content, which must
 # still be DRIFT. Without this case F1 cannot distinguish "recognises a stamp" from "stopped
@@ -278,7 +278,7 @@ contains "F2 unstamped dir is still DRIFT"               "DRIFT"                
 # F3 — a SYMLINK whose target holds a stamp. Shape decides, never the contents at the far
 # end: a link is judged as a link, exactly as E3 holds for the harness bucket.
 mk f3 "$NONE"
-kitdir f3 real-elsewhere .from-gamedev-web-skills
+kitdir f3 real-elsewhere .from-example-kit
 link f3 web-ui-craft "$WORK/f3/live/skills/real-elsewhere"
 O="$(run f3)"
 contains "F3 symlink to a stamped dir is still judged"   "web-ui-craft"           "$O"
@@ -287,7 +287,7 @@ contains "F3 and it is still DRIFT"                      "DRIFT"                
 # F4 — a stamped directory that OUR lock declares. The declared branch is tested first, so
 # the stamp must not pull it out of the count of declared entries.
 mk f4 "$DECL"
-kitdir f4 kept .from-gamedev-web-skills
+kitdir f4 kept .from-example-kit
 O="$(run f4)"
 contains "F4 a declared name stays declared"             "PASS"                   "$O"
 absent   "F4 a declared name is not counted as a kit dir" "stamped by another kit" "$O"

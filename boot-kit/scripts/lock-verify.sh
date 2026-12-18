@@ -561,7 +561,7 @@ is_harness_synced_dir() { # <full path> <basename> -> 0 if Claude Code's own syn
 
 # ANOTHER TEAM'S KIT INSTALLS INTO THE SAME DIRECTORY, and it stamps what it owns.
 # `$LIVE/skills` is one directory shared by every installer on the machine, ours included.
-# A second kit (measured 2026-12-18: providentiaww/gamedev-web-skills, 101 skills, copied in
+# A second kit on this estate (measured 2026-12-18: 101 skills, copied in
 # by its own `install.sh`) leaves a `.from-<kit>` file inside each directory it owns, holding
 # the version it installed. That file is exactly the provenance the OPAQUE branch says is
 # missing -- its note reads "nothing on disk records where it came from, so this layer cannot
