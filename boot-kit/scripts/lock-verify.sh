@@ -559,6 +559,30 @@ is_harness_synced_dir() { # <full path> <basename> -> 0 if Claude Code's own syn
   find "$1" -maxdepth 1 -name '.bucket-*' -print -quit 2>/dev/null | grep -q .
 }
 
+# ANOTHER TEAM'S KIT INSTALLS INTO THE SAME DIRECTORY, and it stamps what it owns.
+# `$LIVE/skills` is one directory shared by every installer on the machine, ours included.
+# A second kit on this estate (measured 2026-12-18: 101 skills, copied in
+# by its own `install.sh`) leaves a `.from-<kit>` file inside each directory it owns, holding
+# the version it installed. That file is exactly the provenance the OPAQUE branch says is
+# missing -- its note reads "nothing on disk records where it came from, so this layer cannot
+# say whose it is". Here something does.
+# ⚠️ WHY THIS IS NOT A WEAKENING OF L10. The check exists to catch content no lockfile
+# declares -- installed by nothing, restored by nothing. A stamped directory IS declared, by
+# the other kit's manifest, and is restored by re-running that kit's installer. Calling it
+# DRIFT makes the control cry wolf on every machine where two kits coexist, and a control that
+# is always red is the one nobody reads: the seven dangling symlinks of 2026-12-14 were found
+# BY this layer, which only worked because it was otherwise quiet.
+# ⚠️ BY SHAPE, NEVER BY NAME -- the same rule as the harness bucket above. A symlink is never
+# this shape, and a stamp inside a directory OUR lock declares changes nothing: the declared
+# branch is tested first and wins.
+foreign_kit_stamp() { # <full path> -> prints the stamp's basename if another kit owns this dir
+  [ -L "$1" ] && return 1
+  [ -d "$1" ] || return 1
+  stamp="$(find "$1" -maxdepth 1 -type f -name '.from-*' -print -quit 2>/dev/null)"
+  [ -n "$stamp" ] || return 1
+  basename "$stamp"
+}
+
 # ---- L8: hooks on the machine that this lock does not declare ---------------
 # THE HOOK DIRECTORY HAD NO L2. L2 asks "is every vendored dir declared?" and catches
 # unprovenanced CONTENT. Nothing asked the same question of $LIVE/hooks, so a hook could be
@@ -805,6 +829,8 @@ else
   L10ORPHAN=""
   L10FOREIGN=""
   L10OPAQUE=""
+  L10KIT=""
+  L10KITN=0
   DECLARED_SKILLS="$(jq -r '(.install.skills // [])[]' "$LOCK")"
   # A materialised plugin (install.plugins[]) is a REAL DIRECTORY under $LIVE/skills — the
   # personal skills-directory loader scans nothing else — so by shape it is OPAQUE. But it is
@@ -835,6 +861,11 @@ else
     grep -qxF "$b" <<<"$DECLARED_SKILLS" && continue
     grep -qxF "$b" <<<"$DECLARED_PLUGIN_DIRS" && continue
     if [ ! -L "$LIVE/skills/$b" ]; then
+      if kitstamp="$(foreign_kit_stamp "$LIVE/skills/$b")"; then
+        L10KIT="$L10KIT$b|$kitstamp"$'\n'
+        L10KITN=$((L10KITN + 1))
+        continue
+      fi
       L10OPAQUE="$L10OPAQUE$b"$'\n'
       continue
     fi
@@ -886,6 +917,12 @@ else
     pass "L10 all $L10SEEN skill entry/entries are declared in this lock"
   fi
   [ "$L10SKIP" -gt 0 ] && note "L10 skipped $L10SKIP non-skill file(s) ($NOT_AN_ENTRY_DESC)"
+  [ "$L10KITN" -gt 0 ] && {
+    note "L10 skipped $L10KITN dir(s) stamped by another kit's installer, which owns them:"
+    printf '%s' "$L10KIT" | while IFS='|' read -r n s; do
+      [ -n "$n" ] && note "$n ($s)"
+    done
+  }
   [ "$L10HARNESS" -gt 0 ] && note "L10 skipped $L10HARNESS harness-managed dir(s): \$LIVE/skills/synced is Claude Code's own account-skill sync bucket, not this kit's"
 fi
 
